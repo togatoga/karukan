@@ -438,7 +438,31 @@ impl InputMethodEngine {
         }
         // Built with the state in place: the segments before this one are
         // its context, and `segmented` says whether its reading is fixed.
-        let list = self.build_segment_list(&focused.reading, focused.candidates.selected_text());
+        let head = focused.candidates.selected_text();
+        let mut list = self.build_segment_list(&focused.reading, head);
+        // A segment the history rewrote offers the model's own text too.
+        let start = self
+            .state
+            .neighbours()
+            .0
+            .iter()
+            .map(|s| s.reading.chars().count())
+            .sum();
+        if let Some(original) = head.and_then(|h| self.segment_original(start, &focused.reading, h))
+            && list.candidates().iter().all(|c| c.text != original)
+        {
+            let mut rows = list.candidates().to_vec();
+            rows.insert(
+                rows.len().min(1),
+                Candidate {
+                    text: original,
+                    reading: Some(focused.reading.clone()),
+                    source: Some(CandidateSource::Model),
+                    description: None,
+                },
+            );
+            list = self.settle_candidates(rows);
+        }
         if let Some(candidates) = self.state.candidates_mut() {
             *candidates = list;
         }
@@ -471,7 +495,13 @@ impl InputMethodEngine {
         // reading; they mean nothing inside this stretch of it.
         let breaks = std::mem::take(&mut self.chunk_breaks);
         let ctx = self.segment_ctx(true);
-        let converted = self.convert_on_chunk_grid(rest, &ctx);
+        let (left, _) = self.state.neighbours();
+        let before: String = left
+            .iter()
+            .map(|s| s.reading.as_str())
+            .chain(self.state.reading())
+            .collect();
+        let converted = self.convert_on_chunk_grid(rest, &ctx, &before);
         self.chunk_breaks = breaks;
         let text = self.settle_text(&converted);
         self.cut(&reading, &text)
