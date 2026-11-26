@@ -61,15 +61,6 @@ fn committed(result: &EngineResult) -> Option<String> {
     })
 }
 
-fn learned(engine: &InputMethodEngine, reading: &str) -> Vec<String> {
-    let cache = engine.learning.as_ref().unwrap();
-    cache
-        .lookup(reading, "")
-        .into_iter()
-        .map(|(s, _)| s)
-        .collect()
-}
-
 #[test]
 fn a_conversion_opens_whole() {
     // Space shows what it always did: the list for the whole reading.
@@ -757,10 +748,11 @@ fn a_segment_grown_over_everything_commits_and_teaches_once() {
     engine.process_key(&press_shift_key(Keysym::RIGHT));
     let (text, learned) = engine.conversion_commit().expect("in a conversion");
     assert_eq!(text, "田中さん");
-    assert_eq!(
-        learned,
-        [("たなかさん".to_string(), "田中さん".to_string())]
-    );
+    let pairs: Vec<_> = learned
+        .iter()
+        .map(|l| (l.reading.as_str(), l.text.as_str()))
+        .collect();
+    assert_eq!(pairs, [("たなかさん", "田中さん")]);
 
     // Ctrl+S cuts it again.
     engine.process_key(&press_ctrl(Keysym::KEY_S));
