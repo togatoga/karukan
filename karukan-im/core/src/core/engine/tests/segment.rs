@@ -61,11 +61,6 @@ fn committed(result: &EngineResult) -> Option<String> {
     })
 }
 
-fn learned(engine: &InputMethodEngine, reading: &str) -> Vec<String> {
-    let cache = engine.learning.as_ref().unwrap();
-    cache.lookup(reading).into_iter().map(|(s, _)| s).collect()
-}
-
 #[test]
 fn a_conversion_opens_whole() {
     // Space shows what it always did: the list for the whole reading.
@@ -187,7 +182,8 @@ fn enter_commits_every_segment_and_learns_the_chosen_ones() {
     assert!(engine.state().is_empty());
     // A segment that was focused is learned under its own reading: its
     // text was chosen from a list built for that reading.
-    assert_eq!(learned(&engine, "いしゃに"), ["慰謝に"]);
+    // The stretch that changed, its particle left to the context.
+    assert_eq!(learned(&engine, "いしゃ"), ["慰謝"]);
     // A segment never focused was cut out of the whole conversion: its
     // pairing with the reading is a guess, and teaches nothing.
     assert!(learned(&engine, "きょうは").is_empty());
@@ -425,8 +421,15 @@ fn ctrl_s_while_typing_cuts_what_is_on_screen_not_the_history() {
 fn typed_university_with_history() -> InputMethodEngine {
     let mut engine = engine_with_learned("わせだだいがくにいく", "ワセダ大学に行く");
     engine.live.enabled = true;
-    if let Some(cache) = engine.learning.as_mut() {
-        cache.record("わせだだいがくにいくよ", "早稲田大学に行くよ");
+    if let Some(mut cache) = engine.learning_cache() {
+        cache.record(
+            "わせだだいがくにいくよ",
+            "早稲田大学に行くよ",
+            "",
+            "",
+            Evidence::Chosen,
+            1.0,
+        );
     }
     engine.dicts.system = Some(std::sync::Arc::new(dict_from_json(
         r#"[
@@ -747,10 +750,11 @@ fn a_segment_grown_over_everything_commits_and_teaches_once() {
     engine.process_key(&press_shift_key(Keysym::RIGHT));
     let (text, learned) = engine.conversion_commit().expect("in a conversion");
     assert_eq!(text, "田中さん");
-    assert_eq!(
-        learned,
-        [("たなかさん".to_string(), "田中さん".to_string())]
-    );
+    let pairs: Vec<_> = learned
+        .iter()
+        .map(|l| (l.reading.as_str(), l.text.as_str()))
+        .collect();
+    assert_eq!(pairs, [("たなかさん", "田中さん")]);
 
     // Ctrl+S cuts it again.
     engine.process_key(&press_ctrl(Keysym::KEY_S));

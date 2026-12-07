@@ -16,7 +16,8 @@
 //! already had.
 mod split;
 
-use split::{Lexicon, Piece, finest_cut, longest_cut, script_cut};
+pub(super) use split::Piece;
+use split::{Lexicon, finest_cut, longest_cut, script_cut};
 
 use crate::core::state::Segment;
 
@@ -201,7 +202,7 @@ impl InputMethodEngine {
     /// `text`, the conversion of `reading`, cut into segments: the
     /// dictionary's longest match ([`longest_cut`]). One piece when
     /// nothing cuts it.
-    fn cut(&self, reading: &str, text: &str) -> Vec<Piece> {
+    pub(super) fn cut(&self, reading: &str, text: &str) -> Vec<Piece> {
         let pieces = self.with_lexicon(text, |lexicon| longest_cut(reading, text, lexicon));
         if pieces.is_empty() {
             return vec![Piece {
@@ -347,7 +348,7 @@ impl InputMethodEngine {
     /// one. A conversion that is one segment is split here, from the text
     /// it shows; when that text does not come apart (one word, a row that
     /// is not this reading's conversion) it is the one segment it was.
-    fn segments(&self) -> (Vec<Segment>, usize) {
+    pub(super) fn segments(&self) -> (Vec<Segment>, usize) {
         let InputState::Conversion {
             candidates,
             reading,
@@ -421,6 +422,7 @@ impl InputMethodEngine {
     fn install(&mut self, mut segments: Vec<Segment>, focus: usize, segmented: bool) {
         let right = segments.split_off(focus + 1);
         let focused = segments.pop().expect("focus is in range");
+        let shown = self.state.shown().cloned().unwrap_or_default();
         self.state = InputState::Conversion {
             preedit: Preedit::new(),
             candidates: focused.candidates.clone(),
@@ -429,13 +431,38 @@ impl InputMethodEngine {
             left: segments,
             right,
             segmented,
+            shown,
         };
         if focused.built {
             return;
         }
         // Built with the state in place: the segments before this one are
         // its context, and `segmented` says whether its reading is fixed.
-        let list = self.build_segment_list(&focused.reading, focused.candidates.selected_text());
+        let head = focused.candidates.selected_text();
+        let mut list = self.build_segment_list(&focused.reading, head);
+        // A segment the history rewrote offers the model's own text too.
+        let start = self
+            .state
+            .neighbours()
+            .0
+            .iter()
+            .map(|s| s.reading.chars().count())
+            .sum();
+        if let Some(original) = head.and_then(|h| self.segment_original(start, &focused.reading, h))
+            && list.candidates().iter().all(|c| c.text != original)
+        {
+            let mut rows = list.candidates().to_vec();
+            rows.insert(
+                rows.len().min(1),
+                Candidate {
+                    text: original,
+                    reading: Some(focused.reading.clone()),
+                    source: Some(CandidateSource::Model),
+                    description: None,
+                },
+            );
+            list = self.settle_candidates(rows);
+        }
         if let Some(candidates) = self.state.candidates_mut() {
             *candidates = list;
         }
@@ -468,7 +495,13 @@ impl InputMethodEngine {
         // reading; they mean nothing inside this stretch of it.
         let breaks = std::mem::take(&mut self.chunk_breaks);
         let ctx = self.segment_ctx(true);
-        let converted = self.convert_on_chunk_grid(rest, &ctx);
+        let (left, _) = self.state.neighbours();
+        let before: String = left
+            .iter()
+            .map(|s| s.reading.as_str())
+            .chain(self.state.reading())
+            .collect();
+        let converted = self.convert_on_chunk_grid(rest, &ctx, &before, "");
         self.chunk_breaks = breaks;
         let text = self.settle_text(&converted);
         self.cut(&reading, &text)
