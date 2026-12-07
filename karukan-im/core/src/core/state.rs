@@ -78,8 +78,9 @@ pub enum InputState {
     ///
     /// `candidates`, `reading` and `filter` describe the focused segment.
     /// A conversion starts as one segment covering the whole reading, with
-    /// `left` and `right` empty; splitting it (the arrow keys) moves the
-    /// other segments there, in order, around the focused one.
+    /// `left` and `right` empty; splitting it (Ctrl+S, the arrow keys)
+    /// moves the other segments there, in order, around the focused one,
+    /// and sets `segmented`.
     Conversion {
         /// The preedit string showing conversion result
         preedit: Preedit,
@@ -93,6 +94,12 @@ pub enum InputState {
         left: Vec<Segment>,
         /// Segments after the focused one
         right: Vec<Segment>,
+        /// Whether the conversion is being edited segment by segment: the
+        /// focused list answers `reading` as a fixed stretch, not a
+        /// composition still being typed. Kept apart from `left`/`right`
+        /// because a segment resized over everything is still one — only
+        /// leaving segments (Ctrl+S past the last way, Esc) clears it.
+        segmented: bool,
     },
 }
 
@@ -136,12 +143,23 @@ impl InputState {
         }
     }
 
-    /// Whether the conversion has been split into more than one segment.
+    /// Whether the conversion is being edited segment by segment, so that
+    /// the focused reading is a fixed stretch. Not the same question as
+    /// whether there is another segment ([`Self::has_neighbours`]).
     pub fn is_segmented(&self) -> bool {
-        match self {
-            Self::Conversion { left, right, .. } => !left.is_empty() || !right.is_empty(),
-            _ => false,
-        }
+        matches!(
+            self,
+            Self::Conversion {
+                segmented: true,
+                ..
+            }
+        )
+    }
+
+    /// Whether the focused segment is one of several.
+    pub fn has_neighbours(&self) -> bool {
+        let (left, right) = self.neighbours();
+        !left.is_empty() || !right.is_empty()
     }
 
     /// The segments around the focused one: those before it, those after.

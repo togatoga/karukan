@@ -16,7 +16,7 @@
 //! already had.
 mod split;
 
-use split::{Lexicon, Piece, finest_cut, ranked_cuts, script_cut};
+use split::{Lexicon, Piece, finest_cut, longest_cut, script_cut};
 
 use crate::core::state::Segment;
 
@@ -91,91 +91,100 @@ impl InputMethodEngine {
     }
 
     /// Ctrl+S: cut the conversion into segments, the first one focused,
-    /// and pressed again cut it the next way, round and round. There are
-    /// three ways and no more: the dictionary's longest words
-    /// ([`Self::cut`], what the arrow keys split into), the script alone
-    /// ([`script_cut`]), which cuts where the dictionary has one long
-    /// word, and the dictionary's shortest words ([`finest_cut`]), the
-    /// extreme. A way that cuts as an earlier one does is left out. After
-    /// the last way comes the whole again, one segment over everything,
-    /// so the key is also the way back out of segments.
+    /// and pressed again cut it the next way ([`Self::ways`]). After the
+    /// last way comes the whole again, one segment over everything, so the
+    /// key is also the way back out of segments.
     ///
     /// What is cut is the text on screen, so choices already made in a
     /// segment carry over as text.
     pub(super) fn split_conversion(&mut self) -> EngineResult {
-        let (segments, _) = self.segments();
-        let whole = !self.state.is_segmented();
-        let (reading, text) = match self.state.candidates().and_then(CandidateList::selected) {
-            // A whole conversion that the arrow keys would not split
-            // either (a command, a date) has nothing to cut.
-            Some(c) if whole && !self.splits(c) => return EngineResult::consumed(),
-            // A predicted phrase reads longer than what was typed.
-            Some(c) if whole => (
-                c.reading
-                    .clone()
-                    .unwrap_or_else(|| segments[0].reading.clone()),
-                c.text.clone(),
-            ),
-            _ => (
-                segments.iter().map(|s| s.reading.as_str()).collect(),
-                segments.iter().map(Segment::text).collect(),
-            ),
+        let Some((reading, text)) = self.shown_pair() else {
+            return EngineResult::consumed();
         };
+        // Where the segments on screen are, to find which way made them:
+        // none when there is one segment, and none of the ways when one
+        // was resized.
+        let (left, right) = self.state.neighbours();
+        let edges: Vec<usize> = left
+            .iter()
+            .map(|s| s.reading.as_str())
+            .chain(self.state.reading())
+            .chain(right.iter().map(|s| s.reading.as_str()))
+            .map(|reading| reading.chars().count())
+            .collect();
         let ways = self.ways(&reading, &text);
-        // From the whole, the first way; from one of them, the next, and
-        // from the last the whole again; and the first from segments that
-        // are none of them (one was resized).
         let shown = ways.iter().position(|(_, cut)| {
-            !whole
-                && cut
-                    .iter()
-                    .map(|p| p.reading.as_str())
-                    .eq(segments.iter().map(|s| s.reading.as_str()))
+            cut.iter()
+                .map(|piece| piece.reading.chars().count())
+                .eq(edges.iter().copied())
         });
         let count = ways.len();
-        let next = match shown {
-            Some(at) if at + 1 == count => None,
-            Some(at) => ways.get(at + 1).cloned(),
-            None => ways.first().cloned(),
-        };
-        let Some((name, pieces)) = next else {
-            if shown.is_none() {
-                return EngineResult::consumed();
+        match ways.get(shown.map_or(0, |at| at + 1)).cloned() {
+            Some((name, pieces)) => {
+                self.put_segments(pieces.into_iter().map(Segment::from).collect(), 0);
+                // Named only when there is another way to switch to.
+                self.segment_cut = (count > 1).then_some(name);
             }
-            // Back to one segment over everything, with what is on screen
+            // Past the last way: the whole again, with what is on screen
             // at the head of its list.
-            self.put_segments(vec![Segment::unbuilt(reading, Some(text))], 0);
-            self.segment_cut = None;
-            return self.render_conversion();
-        };
-        self.put_segments(pieces.into_iter().map(Segment::from).collect(), 0);
-        // Named only when there is another way to switch to.
-        self.segment_cut = (count > 1).then_some(name);
+            None if shown.is_some() => {
+                self.put_whole(reading, text);
+                self.segment_cut = None;
+            }
+            // Nothing cuts this text.
+            None => return EngineResult::consumed(),
+        }
         self.render_conversion()
     }
 
-    /// The ways to cut `text`, the conversion of `reading`, that cut it and
-    /// differ from one another. Kept for the conversion, so only the first
-    /// Ctrl+S on a text searches.
+    /// The reading and the text Ctrl+S cuts: every segment's in order.
+    /// While there is one segment it is the selected row's, and a row that
+    /// is not its reading converted ([`Self::splits`]) gives none.
+    fn shown_pair(&self) -> Option<(String, String)> {
+        let reading = self.state.reading()?;
+        if !self.state.has_neighbours() {
+            let row = self.state.candidates()?.selected()?;
+            // A predicted phrase reads longer than what was typed.
+            let reading = row.reading.as_deref().unwrap_or(reading);
+            return self
+                .splits(row)
+                .then(|| (reading.to_string(), row.text.clone()));
+        }
+        let (left, right) = self.state.neighbours();
+        let readings = left.iter().map(|s| s.reading.as_str());
+        let texts = left.iter().map(Segment::text);
+        Some((
+            readings
+                .chain([reading])
+                .chain(right.iter().map(|s| s.reading.as_str()))
+                .collect(),
+            texts
+                .chain([self.focused_text()])
+                .chain(right.iter().map(Segment::text))
+                .collect(),
+        ))
+    }
+
+    /// The ways to cut `text`, the conversion of `reading`, in the order
+    /// Ctrl+S steps through them. There are three and no more: the
+    /// dictionary's longest words ([`Self::cut`], what the arrow keys
+    /// split into), the script alone ([`script_cut`]), which cuts where
+    /// the dictionary has one long word, and the dictionary's shortest
+    /// words ([`finest_cut`]), the extreme. A way that cuts nothing, or as
+    /// an earlier one does, is left out. Kept for the conversion, so only
+    /// the first Ctrl+S on a text searches.
     fn ways(&mut self, reading: &str, text: &str) -> &[(&'static str, Vec<Piece>)] {
         let kept = |ways: &Ways| ways.reading == reading && ways.text == text;
         if !self.segment_ways.as_ref().is_some_and(kept) {
-            let candidates = {
-                let words = self.word_lookup(text);
-                let lexicon = Lexicon {
-                    words: &words,
-                    readings: &karukan_engine::single_kanji_readings,
-                };
+            let found = self.with_lexicon(text, |lexicon| {
                 [
-                    ("辞書(最長)", self.cut(reading, text)),
+                    ("辞書(最長)", longest_cut(reading, text, lexicon)),
                     ("字種", script_cut(reading, text, lexicon)),
                     ("辞書(最短)", finest_cut(reading, text, lexicon)),
                 ]
-            };
+            });
             let mut cuts: Vec<(&'static str, Vec<Piece>)> = Vec::new();
-            for (name, cut) in candidates {
-                // A way that cuts nothing, or as an earlier one does, is
-                // none.
+            for (name, cut) in found {
                 if cut.len() > 1 && cuts.iter().all(|(_, earlier)| *earlier != cut) {
                     cuts.push((name, cut));
                 }
@@ -190,24 +199,27 @@ impl InputMethodEngine {
     }
 
     /// `text`, the conversion of `reading`, cut into segments: the
-    /// dictionary's longest match — the fewest segments, but two at least,
-    /// so a text the dictionary has as one word is cut into its parts
-    /// ([`ranked_cuts`]). One piece when nothing cuts it.
+    /// dictionary's longest match ([`longest_cut`]). One piece when
+    /// nothing cuts it.
     fn cut(&self, reading: &str, text: &str) -> Vec<Piece> {
-        let whole = || {
-            vec![Piece {
+        let pieces = self.with_lexicon(text, |lexicon| longest_cut(reading, text, lexicon));
+        if pieces.is_empty() {
+            return vec![Piece {
                 reading: reading.to_string(),
                 text: text.to_string(),
-            }]
-        };
+            }];
+        }
+        pieces
+    }
+
+    /// Run `search` with what `text` is lined up with its reading by: the
+    /// words of both dictionaries and the single-kanji readings.
+    fn with_lexicon<T>(&self, text: &str, search: impl FnOnce(Lexicon) -> T) -> T {
         let words = self.word_lookup(text);
-        let lexicon = Lexicon {
+        search(Lexicon {
             words: &words,
             readings: &karukan_engine::single_kanji_readings,
-        };
-        ranked_cuts(reading, text, lexicon, 1)
-            .pop()
-            .unwrap_or_else(whole)
+        })
     }
 
     /// Shift+←/→: move the focused segment's right edge by one character of
@@ -235,13 +247,11 @@ impl InputMethodEngine {
             rest.insert(0, focused.pop().expect("more than one char"));
         }
 
+        // The focused segment first, on its own: what follows is converted
+        // with it as context. Grown over everything it is still a segment,
+        // its reading fixed.
         let mut resized: Vec<Segment> = segments[..focus].to_vec();
         resized.push(Segment::unbuilt(focused.iter().collect::<String>(), None));
-        // The rest rides along as kana while the focused segment is built,
-        // so that list is built as a segment's (its reading fixed).
-        if !rest.is_empty() {
-            resized.push(Segment::unbuilt(rest.iter().collect::<String>(), None));
-        }
         self.put_segments(resized, focus);
 
         if !rest.is_empty() {
@@ -277,17 +287,12 @@ impl InputMethodEngine {
     }
 
     /// The preedit of the conversion as it stands: every segment's text in
-    /// order. Unsplit, the whole is highlighted as it always was; split,
-    /// only the focused segment is, and the caret sits at its start so the
-    /// candidate window follows the focus.
+    /// order. One segment is highlighted whole, as a conversion always
+    /// was; among several only the focused one is, and the caret sits at
+    /// its start so the candidate window follows the focus.
     pub(super) fn conversion_preedit(&self) -> Preedit {
-        let focused = self
-            .state
-            .candidates()
-            .and_then(CandidateList::selected_text)
-            .or(self.state.reading())
-            .unwrap_or_default();
-        if !self.state.is_segmented() {
+        let focused = self.focused_text();
+        if !self.state.has_neighbours() {
             return Preedit::with_text_highlighted(focused);
         }
         use crate::core::preedit::{AttributeType, PreeditSegment};
@@ -339,9 +344,9 @@ impl InputMethodEngine {
     }
 
     /// The conversion as a list of segments and the index of the focused
-    /// one. A conversion not yet split is split here, from the text it
-    /// shows; when that text does not come apart (one word, a row that is
-    /// not this reading's conversion) it is the one segment it was.
+    /// one. A conversion that is one segment is split here, from the text
+    /// it shows; when that text does not come apart (one word, a row that
+    /// is not this reading's conversion) it is the one segment it was.
     fn segments(&self) -> (Vec<Segment>, usize) {
         let InputState::Conversion {
             candidates,
@@ -360,7 +365,7 @@ impl InputMethodEngine {
             filter: *filter,
             built: true,
         };
-        if self.state.is_segmented() {
+        if self.state.has_neighbours() {
             let segments = left
                 .iter()
                 .cloned()
@@ -399,9 +404,21 @@ impl InputMethodEngine {
         )
     }
 
-    /// Install `segments` with the one at `focus` focused, building its
-    /// list if this is the first time it is.
-    fn put_segments(&mut self, mut segments: Vec<Segment>, focus: usize) {
+    /// Show `segments` with the one at `focus` focused. From here on the
+    /// conversion is edited by segments, however many there are.
+    fn put_segments(&mut self, segments: Vec<Segment>, focus: usize) {
+        self.install(segments, focus, true);
+    }
+
+    /// Leave segments: one segment over everything, `text` at the head of
+    /// the list Space would open for `reading`.
+    fn put_whole(&mut self, reading: String, text: String) {
+        self.install(vec![Segment::unbuilt(reading, Some(text))], 0, false);
+    }
+
+    /// Replace the conversion's segments, and build the focused one's list
+    /// if this is the first time it is focused.
+    fn install(&mut self, mut segments: Vec<Segment>, focus: usize, segmented: bool) {
         let right = segments.split_off(focus + 1);
         let focused = segments.pop().expect("focus is in range");
         self.state = InputState::Conversion {
@@ -411,15 +428,16 @@ impl InputMethodEngine {
             filter: focused.filter,
             left: segments,
             right,
+            segmented,
         };
-        if !focused.built {
-            // After the state is in place: the list is built with the
-            // segments before this one as its context.
-            let head = focused.candidates.selected_text().map(str::to_string);
-            let list = self.build_segment_list(&focused.reading, head.as_deref());
-            if let Some(candidates) = self.state.candidates_mut() {
-                *candidates = list;
-            }
+        if focused.built {
+            return;
+        }
+        // Built with the state in place: the segments before this one are
+        // its context, and `segmented` says whether its reading is fixed.
+        let list = self.build_segment_list(&focused.reading, focused.candidates.selected_text());
+        if let Some(candidates) = self.state.candidates_mut() {
+            *candidates = list;
         }
     }
 
@@ -468,7 +486,7 @@ impl InputMethodEngine {
             .map(Segment::text)
             .collect();
         if through_focused {
-            before.push_str(self.conversion_preedit_focused());
+            before.push_str(self.focused_text());
         }
         self.lctx_for(&self.truncate_context_for_api(), &before)
     }
@@ -491,11 +509,11 @@ impl InputMethodEngine {
             [only] => only.text().to_string(),
             [first, ..] => format!("{}…", first.text()),
         };
-        format!("{before}[{}]{after}", self.conversion_preedit_focused())
+        format!("{before}[{}]{after}", self.focused_text())
     }
 
     /// The focused segment's text.
-    fn conversion_preedit_focused(&self) -> &str {
+    fn focused_text(&self) -> &str {
         self.state
             .candidates()
             .and_then(CandidateList::selected_text)
@@ -504,7 +522,7 @@ impl InputMethodEngine {
     }
 
     /// The dictionary words that start a reading and are written in `text`
-    /// — what [`ranked_cuts`] pins the text to the reading with. Both
+    /// — what the cuts pin the text to the reading with. Both
     /// dictionaries; a word `text` does not contain cannot be one of its
     /// words, and dropping it here keeps the common readings (こう has
     /// hundreds of surfaces) from being copied for nothing.

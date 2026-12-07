@@ -181,19 +181,59 @@ const MAX_CHARS: usize = 120;
 /// since some are dropped at the end.
 const KEEP: usize = 8;
 
-/// What a covering is charged, compared left to right.
-type Cost = [usize; 6];
+/// What a covering is charged. The cheaper covering is the better one,
+/// and the fields are compared in the order they are written: one decides
+/// only between coverings the ones above it call equal.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Cost {
+    /// Cutting by script: the script's boundaries left inside a step.
+    /// First, so the script is heard before anything the dictionary says;
+    /// nothing is charged here cutting by the dictionary.
+    hidden: usize,
+    /// The chars outside a dictionary word, marks aside.
+    outside: usize,
+    /// The guessed words.
+    guessed: usize,
+    /// The words the dictionary lacks, read or guessed.
+    unknown: usize,
+    /// What the [`Way`] is after. The longest cut: the words, then the
+    /// segments. The shortest: the chars that start no segment.
+    shape: [usize; 2],
+    /// The chars in guessed words: a guess takes no more of the text than
+    /// it has to.
+    guessed_chars: usize,
+}
+
+impl Cost {
+    fn plus(self, other: Self) -> Self {
+        Self {
+            hidden: self.hidden + other.hidden,
+            outside: self.outside + other.outside,
+            guessed: self.guessed + other.guessed,
+            unknown: self.unknown + other.unknown,
+            shape: [
+                self.shape[0] + other.shape[0],
+                self.shape[1] + other.shape[1],
+            ],
+            guessed_chars: self.guessed_chars + other.guessed_chars,
+        }
+    }
+
+    /// How much of the text the covering explains — what a cut has to
+    /// match the best covering in to be offered at all. Cutting by script
+    /// that is the script's boundaries alone: the dictionary's knowledge
+    /// is not what those cuts are held to.
+    fn known(self, way: Way) -> [usize; 3] {
+        match way {
+            Way::Longest | Way::Shortest => [self.outside, self.guessed, self.unknown],
+            Way::Script(_) => [self.hidden, 0, 0],
+        }
+    }
+}
 
 /// One way of cutting, while it is being ranked.
 #[derive(Debug, Clone)]
 struct Cut {
-    /// Cutting by the dictionary: the chars outside a dictionary word
-    /// (marks aside), the guessed words, the unknown words (read or
-    /// guessed), and what the [`Way`] is after — the words and then the
-    /// segments, or the chars that start no segment. Cutting by script:
-    /// the script's boundaries left inside a step first, then the same
-    /// three. Last, the chars in guessed words: a guess takes no more of
-    /// the text than it has to.
     cost: Cost,
     /// It gives some word a reading the dictionary contradicts.
     doubtful: bool,
@@ -224,7 +264,7 @@ fn offer(
     doubtful: bool,
     start: Option<(usize, usize)>,
 ) {
-    let cost = std::array::from_fn(|at| rest.cost[at] + step[at]);
+    let cost = rest.cost.plus(step);
     match kept.iter().position(|cut| cut.cuts_like(start, rest)) {
         Some(same) if kept[same].cost <= cost => return,
         Some(same) => {
@@ -272,6 +312,14 @@ pub(in crate::core) fn ranked_cuts(
     k: usize,
 ) -> Vec<Vec<Piece>> {
     cuts_where(reading, text, lexicon, k, Way::Longest)
+}
+
+/// The first of [`ranked_cuts`]: the dictionary's longest match. Empty
+/// when nothing cuts the text.
+pub(in crate::core) fn longest_cut(reading: &str, text: &str, lexicon: Lexicon) -> Vec<Piece> {
+    ranked_cuts(reading, text, lexicon, 1)
+        .pop()
+        .unwrap_or_default()
 }
 
 /// `text` cut by script alone: a segment starts wherever the script
@@ -396,12 +444,24 @@ impl Search<'_> {
         ends
     }
 
-    /// What the step over `text[i..i2]` is charged, and whether a segment
-    /// starts at it.
-    fn charge(&self, i: usize, i2: usize, kind: Step, outside: usize) -> (bool, Cost) {
+    /// What the step of kind `kind` over `text[i..i2]` is charged, and
+    /// whether a segment starts at it.
+    fn charge(&self, i: usize, i2: usize, kind: Step) -> (bool, Cost) {
         let guess = kind == Step::Unknown;
-        let (guessed, guessed_chars) = (usize::from(guess), if guess { i2 - i } else { 0 });
-        let unknown = usize::from(matches!(kind, Step::Read | Step::Unknown));
+        let cost = Cost {
+            // A kana or an alphanumeric no word took is outside the
+            // dictionary — hiragana too, so a word the dictionary has is a
+            // word (今日|は) and only what it lacks joins the word before.
+            outside: match kind {
+                Step::Word => 0,
+                Step::Pin => usize::from(Script::of(self.text[i]) != Script::Other),
+                Step::Read | Step::Unknown => i2 - i,
+            },
+            guessed: usize::from(guess),
+            unknown: usize::from(matches!(kind, Step::Read | Step::Unknown)),
+            guessed_chars: if guess { i2 - i } else { 0 },
+            ..Cost::default()
+        };
         match self.way {
             Way::Longest => {
                 // The one rule on top of the dictionary: a word that is a
@@ -414,35 +474,21 @@ impl Search<'_> {
                 // the longest match, and without it です would be で and
                 // す, each joining as a particle.
                 let word = usize::from(kind != Step::Pin);
-                let segment = usize::from(starts);
-                let cost = [outside, guessed, unknown, word, segment, guessed_chars];
-                (starts, cost)
+                let shape = [word, usize::from(starts)];
+                (starts, Cost { shape, ..cost })
             }
             Way::Shortest => {
                 let starts = i > 0 && starts_segment(self.text, i, kind);
                 // Every char that starts no segment is charged, so the
                 // fewest of them is the most segments.
                 let joined = i2 - i - usize::from(starts);
-                (
-                    starts,
-                    [outside, guessed, unknown, joined, 0, guessed_chars],
-                )
+                let shape = [joined, 0];
+                (starts, Cost { shape, ..cost })
             }
             Way::Script(script) => {
                 let hidden = script[i + 1..i2].iter().filter(|&&s| s).count();
-                (
-                    script[i],
-                    [hidden, outside, guessed, unknown, 0, guessed_chars],
-                )
+                (script[i], Cost { hidden, ..cost })
             }
-        }
-    }
-
-    /// The guessed words in a cut.
-    fn guesses(&self, cut: &Cut) -> usize {
-        match self.way {
-            Way::Longest | Way::Shortest => cut.cost[1],
-            Way::Script(_) => cut.cost[2],
         }
     }
 
@@ -459,21 +505,12 @@ impl Search<'_> {
         if rests.iter().all(|rests| rests.is_empty()) {
             return;
         }
-        let run = &self.folded[i..i2];
-        // A kana or an alphanumeric no word took is outside the dictionary
-        // — hiragana too, so a word the dictionary has is a word (今日|は)
-        // and only what it lacks joins the word before it.
-        let outside = match kind {
-            Step::Word => 0,
-            Step::Pin => usize::from(Script::of(self.text[i]) != Script::Other),
-            Step::Read | Step::Unknown => run.len(),
-        };
         // The kanji's own readings are not held against a guess the way
         // the dictionary is: they are too many and too short (大 is お, 人
         // と) not to turn up inside a reading that is right (大人, おとな).
         let doubtful = matches!(kind, Step::Read | Step::Unknown)
-            && contradicts_dictionary(run, j, j2, &self.words_at);
-        let (starts, step) = self.charge(i, i2, kind, outside);
+            && contradicts_dictionary(&self.folded[i..i2], j, j2, &self.words_at);
+        let (starts, step) = self.charge(i, i2, kind);
         for rest in rests.iter().flat_map(|rests| rests.iter()) {
             offer(here, rest, step, doubtful, starts.then_some((i, j)));
         }
@@ -493,7 +530,7 @@ impl Search<'_> {
         let (mut firm, mut read) = (Vec::new(), Vec::new());
         if (i, j) == (n, m) {
             firm.push(Cut {
-                cost: [0; 6],
+                cost: Cost::default(),
                 doubtful: false,
                 starts: Vec::new(),
             });
@@ -540,7 +577,7 @@ impl Search<'_> {
         let needed = firm
             .iter()
             .chain(read.iter())
-            .all(|cut| self.guesses(cut) > 0);
+            .all(|cut| cut.cost.guessed > 0);
         if i < n && j < m && needed {
             for len in 1..=MAX_RUN.min(n - i) {
                 if Script::of(self.text[i + len - 1]).is_kana() {
@@ -608,19 +645,14 @@ fn cuts_where(reading: &str, text: &str, lexicon: Lexicon, k: usize, way: Way) -
     let guessed = search.guessed(0, 0);
     let mut cuts = Vec::new();
     for cut in firm.iter().chain(read.iter()).chain(guessed.iter()) {
-        offer(&mut cuts, cut, [0; 6], false, None);
+        offer(&mut cuts, cut, Cost::default(), false, None);
     }
     let Some(best) = cuts.first().filter(|best| !best.doubtful) else {
         return Vec::new();
     };
-    // Cutting by script the first component is the script's, and the
-    // dictionary's knowledge is not what the cuts are held to.
-    let known = |cut: &Cut| match way {
-        Way::Longest | Way::Shortest => [cut.cost[0], cut.cost[1], cut.cost[2]],
-        Way::Script(_) => [cut.cost[0], 0, 0],
-    };
+    let known = best.cost.known(way);
     cuts.iter()
-        .filter(|cut| !cut.doubtful && known(cut) == known(best))
+        .filter(|cut| !cut.doubtful && cut.cost.known(way) == known)
         .filter(|cut| !cut.starts.is_empty())
         .take(k)
         .map(|cut| {

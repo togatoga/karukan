@@ -693,3 +693,79 @@ fn ctrl_s_does_nothing_where_nothing_comes_apart() {
     assert!(!engine.state().is_segmented());
     assert_eq!(preedit_text(&engine), "今日");
 }
+
+/// たなかさん converted to 田中さん, with longer words in the dictionary
+/// that start with the same reading.
+fn converted_name() -> InputMethodEngine {
+    let mut engine = engine_with_learned("__none__", "__none__");
+    engine.dicts.system = Some(std::sync::Arc::new(dict_from_json(
+        r#"[
+            {"reading":"たなか","candidates":[{"surface":"田中","score":1.0}]},
+            {"reading":"たなかたろう","candidates":[{"surface":"田中太郎","score":1.0}]},
+            {"reading":"たなかさんち","candidates":[{"surface":"田中さん家","score":1.0}]},
+            {"reading":"さん","candidates":[{"surface":"さん","score":1.0}]}
+        ]"#,
+    )));
+    seed_model_cache(&mut engine, "タナカサン", "", &["田中さん"]);
+    seed_model_cache(&mut engine, "タナカ", "", &["田中"]);
+    type_keys(&mut engine, "tanakasann");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine
+}
+
+#[test]
+fn a_segment_grown_over_everything_still_predicts_nothing() {
+    let mut engine = converted_name();
+    // The whole, as Space opens it, offers the longer word.
+    assert!(candidate_texts(&engine).contains(&"田中さん家".to_string()));
+
+    engine.process_key(&press_ctrl(Keysym::KEY_S));
+    assert_eq!(focused_text(&engine), "田中");
+    assert!(!candidate_texts(&engine).contains(&"田中太郎".to_string()));
+
+    // 田中|さん → たなかさ|ん → たなかさん: one segment again, and still
+    // a segment, its reading fixed.
+    engine.process_key(&press_shift_key(Keysym::RIGHT));
+    engine.process_key(&press_shift_key(Keysym::RIGHT));
+    assert_eq!(engine.state().reading(), Some("たなかさん"));
+    assert!(!engine.state().has_neighbours());
+    assert!(engine.state().is_segmented());
+    assert!(!candidate_texts(&engine).contains(&"田中さん家".to_string()));
+
+    // The dictionary view of it predicts nothing either.
+    engine.process_key(&press_ctrl(Keysym::KEY_T));
+    engine.process_key(&press_ctrl(Keysym::KEY_T));
+    assert_eq!(engine.state().filter(), Some(CandidateSource::Dictionary));
+    assert!(!candidate_texts(&engine).contains(&"田中さん家".to_string()));
+}
+
+#[test]
+fn a_segment_grown_over_everything_commits_and_teaches_once() {
+    let mut engine = converted_name();
+    engine.process_key(&press_ctrl(Keysym::KEY_S));
+    engine.process_key(&press_shift_key(Keysym::RIGHT));
+    engine.process_key(&press_shift_key(Keysym::RIGHT));
+    let (text, learned) = engine.conversion_commit().expect("in a conversion");
+    assert_eq!(text, "田中さん");
+    assert_eq!(
+        learned,
+        [("たなかさん".to_string(), "田中さん".to_string())]
+    );
+
+    // Ctrl+S cuts it again.
+    engine.process_key(&press_ctrl(Keysym::KEY_S));
+    assert_eq!(focused_text(&engine), "田中");
+}
+
+#[test]
+fn ctrl_s_past_the_last_way_leaves_segments() {
+    let mut engine = converted_name();
+    engine.process_key(&press_ctrl(Keysym::KEY_S));
+    assert!(engine.state().is_segmented());
+    // One way cuts this text; the next press is the whole again, as Space
+    // opened it, the longer word included.
+    engine.process_key(&press_ctrl(Keysym::KEY_S));
+    assert!(!engine.state().is_segmented());
+    assert_eq!(preedit_text(&engine), "田中さん");
+    assert!(candidate_texts(&engine).contains(&"田中さん家".to_string()));
+}

@@ -202,6 +202,7 @@ impl InputMethodEngine {
             // and as one segment
             left: Vec::new(),
             right: Vec::new(),
+            segmented: false,
         };
 
         // After the state assignment: the aux header reads the active filter.
@@ -891,7 +892,8 @@ impl InputMethodEngine {
         text.extend(right.iter().map(Segment::text));
         learned.extend(right.iter().filter_map(Segment::learned));
 
-        if self.state.is_segmented() {
+        // Alone, the focused segment is the whole, and its pair is this one.
+        if self.state.has_neighbours() {
             // Not when a segment holds something that must not be learned
             // (a date is stale tomorrow): the sentence would carry it.
             let learnable = |list: &CandidateList| {
