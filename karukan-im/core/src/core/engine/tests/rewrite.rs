@@ -533,3 +533,27 @@ fn six_chars_of_reading_alone_force_the_rule() {
     );
     assert_eq!(live(&mut engine, "kyoujuuniyaru"), "今日中にやる");
 }
+
+#[test]
+fn a_short_pick_made_alone_stays_out_of_a_longer_input() {
+    let mut engine = engine_with_learned("__none__", "__none__");
+    engine.live.enabled = true;
+    engine.dicts.system = Some(std::sync::Arc::new(dict_from_json(
+        r#"[
+            {"reading":"ご","candidates":[{"surface":"ご","score":1.0}]},
+            {"reading":"さしゅう","candidates":[{"surface":"査収","score":1.0}]},
+            {"reading":"ください","candidates":[{"surface":"ください","score":1.0}]}
+        ]"#,
+    )));
+    seed_model_cache(&mut engine, "サシュウ", "", &["査収", "サ終"]);
+    seed_model_cache(&mut engine, "ゴサシュウクダサイ", "", &["ご査収ください"]);
+    type_keys(&mut engine, "sashuu");
+    assert_eq!(preedit_text(&engine), "査収");
+    pick(&mut engine, "サ終");
+
+    // Typed on its own again, it is the word that was picked.
+    assert_eq!(live(&mut engine, "sashuu"), "サ終");
+    // Four chars of reading, and nothing around them that was there when
+    // it was picked: the model's word stands.
+    assert_eq!(live(&mut engine, "gosashuukudasai"), "ご査収ください");
+}

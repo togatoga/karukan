@@ -430,7 +430,9 @@ impl InputMethodEngine {
     ///   stretch, its kana rewritten or left unconverted.
     /// - Weak: [`WEAK_CHARS`] chars, in what the strong ones left: the
     ///   model wrote a word for the stretch, and only that word is
-    ///   replaced ([`text_of`]).
+    ///   replaced ([`text_of`]). Inside a longer input at least one of
+    ///   those chars must be the context's: a reading of four or five
+    ///   chars is not enough by itself there.
     ///
     /// `base_ctx` and `combined` are the chunk's lctx; `reading_before` and
     /// `reading_after` what is typed around it in the composition. Only
@@ -570,6 +572,15 @@ impl InputMethodEngine {
             let (l, r) = context_match(&rule.left, &rule.right, &left, &right);
             let agree = (j - i) + l + r;
             if agree < needed {
+                continue;
+            }
+            // Short of a strong rewrite, the reading alone is not enough
+            // inside a longer input: the same few kana are another word
+            // there (さしゅう picked as サ終, then ごさしゅうください).
+            // It takes a char of the context agreeing, or the reading
+            // typed on its own, as it was when it was picked.
+            let alone = before.is_empty() && right.is_empty();
+            if agree < STRONG_CHARS && l + r == 0 && !alone {
                 continue;
             }
             let written = text_of(pieces, i, j);
