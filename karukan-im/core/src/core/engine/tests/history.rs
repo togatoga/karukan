@@ -273,3 +273,115 @@ fn the_model_alternatives_are_ordered_by_their_segments_history() {
         ["今日は医者に行く", "今日は慰謝に行く", "今日は医者に逝く"]
     );
 }
+
+/// ぶんしょうをこうせいする converted to 文章を構成する, with a dictionary
+/// that has 構 and 成 but not 構成: the word comes apart into two segments.
+fn halved_word_engine() -> InputMethodEngine {
+    let mut engine = engine_with_learned("__none__", "__none__");
+    engine.live.enabled = true;
+    engine.dicts.system = Some(std::sync::Arc::new(dict_from_json(
+        r#"[
+            {"reading":"ぶんしょう","candidates":[{"surface":"文章","score":1.0}]},
+            {"reading":"を","candidates":[{"surface":"を","score":1.0}]},
+            {"reading":"こう","candidates":[{"surface":"構","score":1.0},{"surface":"校","score":2.0}]},
+            {"reading":"せい","candidates":[{"surface":"成","score":1.0},{"surface":"正","score":2.0}]},
+            {"reading":"する","candidates":[{"surface":"する","score":1.0}]}
+        ]"#,
+    )));
+    seed_model_cache(
+        &mut engine,
+        "ブンショウヲコウセイスル",
+        "",
+        &["文章を構成する"],
+    );
+    type_keys(&mut engine, "bunshouwokouseisuru");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine
+}
+
+/// Space until the focused segment shows `text`.
+fn choose(engine: &mut InputMethodEngine, text: &str) {
+    for _ in 0..50 {
+        if engine.candidates().unwrap().selected_text() == Some(text) {
+            return;
+        }
+        engine.process_key(&press_key(Keysym::SPACE));
+    }
+    panic!("{text} is not in the focused segment's list");
+}
+
+#[test]
+fn segments_changed_side_by_side_teach_as_one_stretch() {
+    let mut engine = halved_word_engine();
+    // → from the whole lands on the second segment.
+    engine.process_key(&press_key(Keysym::RIGHT));
+    assert_eq!(engine.state().reading(), Some("こう"));
+    choose(&mut engine, "校");
+    engine.process_key(&press_key(Keysym::RIGHT));
+    assert_eq!(engine.state().reading(), Some("せい"));
+    choose(&mut engine, "正");
+    let result = engine.process_key(&press_key(Keysym::RETURN));
+    assert_eq!(committed(&result).as_deref(), Some("文章を校正する"));
+
+    // One change, こうせい from 構成 to 校正, not one for each half.
+    assert_near(base(&engine, "こうせい", "校正"), 1.0);
+    assert_near(base(&engine, "こうせい", "構成"), -1.0);
+    assert!(!engine.learning_cache().unwrap().contains_reading("こう"));
+    assert!(!engine.learning_cache().unwrap().contains_reading("せい"));
+    // In the context of what was typed before the two.
+    assert_near(score(&engine, "こうせい", "校正", "ぶんしょうを"), 2.0);
+    // The whole against what the conversion opened with, as ever.
+    let whole = "ぶんしょうをこうせいする";
+    assert_near(base(&engine, whole, "文章を校正する"), 1.0);
+    assert_near(base(&engine, whole, "文章を構成する"), -1.0);
+}
+
+#[test]
+fn a_changed_segment_beside_one_kept_teaches_alone() {
+    let mut engine = halved_word_engine();
+    engine.process_key(&press_key(Keysym::RIGHT));
+    choose(&mut engine, "校");
+    // The next one is looked at and kept.
+    engine.process_key(&press_key(Keysym::RIGHT));
+    let result = engine.process_key(&press_key(Keysym::RETURN));
+    assert_eq!(committed(&result).as_deref(), Some("文章を校成する"));
+
+    assert_near(base(&engine, "こう", "校"), 1.0);
+    assert_near(base(&engine, "こう", "構"), -1.0);
+    assert_near(base(&engine, "せい", "成"), 0.4);
+    assert!(
+        !engine
+            .learning_cache()
+            .unwrap()
+            .contains_reading("こうせい")
+    );
+}
+
+#[test]
+fn every_segment_changed_teaches_the_whole_once() {
+    // こうせい alone: 構成 cut as 構|成, both halves changed.
+    let mut engine = engine_with_learned("__none__", "__none__");
+    engine.live.enabled = true;
+    engine.dicts.system = Some(std::sync::Arc::new(dict_from_json(
+        r#"[
+            {"reading":"こう","candidates":[{"surface":"構","score":1.0},{"surface":"校","score":2.0}]},
+            {"reading":"せい","candidates":[{"surface":"成","score":1.0},{"surface":"正","score":2.0}]}
+        ]"#,
+    )));
+    seed_model_cache(&mut engine, "コウセイ", "", &["構成"]);
+    type_keys(&mut engine, "kousei");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine.process_key(&press_ctrl(Keysym::KEY_S));
+    assert_eq!(engine.state().reading(), Some("こう"));
+    choose(&mut engine, "校");
+    engine.process_key(&press_key(Keysym::RIGHT));
+    choose(&mut engine, "正");
+    let result = engine.process_key(&press_key(Keysym::RETURN));
+    assert_eq!(committed(&result).as_deref(), Some("校正"));
+
+    // Chosen once and displaced once, not once as the segments joined and
+    // again as the whole.
+    assert_near(base(&engine, "こうせい", "校正"), 1.0);
+    assert_near(base(&engine, "こうせい", "構成"), -1.0);
+    assert!(!engine.learning_cache().unwrap().contains_reading("こう"));
+}

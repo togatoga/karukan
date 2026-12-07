@@ -837,47 +837,73 @@ impl InputMethodEngine {
     /// the segments around it, and the whole against what the conversion
     /// opened with. A segment never focused teaches nothing: its pairing
     /// with the reading is a guess.
+    ///
+    /// Segments changed side by side are one change: the word was cut in
+    /// two and put right a half at a time (構|成 into 校|正), and what was
+    /// meant is こうせい → 校正, not a lesson for each half. They teach as
+    /// one stretch, their readings and texts joined.
     pub(super) fn segment_lessons(&mut self, segments: &[Segment]) -> Vec<Lesson> {
         let learnable = |c: &Candidate| c.source.is_none_or(|s| s.is_learnable());
+        // A segment's pick and the text it was cut as, when it teaches.
+        let taught = |segment: &Segment| -> Option<(Candidate, Candidate)> {
+            let selected = segment.candidates.selected()?;
+            let head = segment.candidates.candidates().first()?;
+            (segment.built && learnable(selected)).then(|| (selected.clone(), head.clone()))
+        };
+        // Whether it was changed from a text that may itself be learned
+        // from: what joins with a neighbour changed the same way.
+        let changed = |segment: &Segment| {
+            taught(segment)
+                .is_some_and(|(selected, head)| selected.text != head.text && learnable(&head))
+        };
+        let readings =
+            |run: &[Segment]| -> String { run.iter().map(|s| s.reading.as_str()).collect() };
         let ctx = self.truncate_context_for_api();
         let mut lessons = Vec::new();
-        let mut read = String::new();
-        for (k, segment) in segments.iter().enumerate() {
-            let left = self.context_before(&read);
-            read.push_str(&segment.reading);
-            let right: String = segments[k + 1..]
-                .iter()
-                .map(|s| s.reading.as_str())
-                .collect();
-            let (Some(selected), Some(head)) = (
-                segment.candidates.selected(),
-                segment.candidates.candidates().first(),
-            ) else {
+        let mut k = 0;
+        while k < segments.len() {
+            let Some((selected, head)) = taught(&segments[k]) else {
+                k += 1;
                 continue;
             };
-            if !segment.built || !learnable(selected) {
-                continue;
-            }
-            let r = &segment.reading;
+            let run = match changed(&segments[k]) {
+                true => segments[k..].iter().take_while(|s| changed(s)).count(),
+                false => 1,
+            };
+            let end = k + run;
+            let left = self.context_before(&readings(&segments[..k]));
+            let right = readings(&segments[end..]);
+            let r = readings(&segments[k..end]);
             if selected.text == head.text {
                 lessons.push(Lesson::new(
-                    r,
+                    &r,
                     &selected.text,
                     &left,
                     &right,
                     Evidence::Confirmed,
                 ));
-            } else if learnable(head) {
-                lessons.extend(pick_lessons(r, &selected.text, &head.text, &left, &right));
+            } else if learnable(&head) {
+                // Every segment changed is the whole conversion again,
+                // which is taught below against what it opened with.
+                if run < segments.len() {
+                    let picked: String = segments[k..end].iter().map(Segment::text).collect();
+                    let default: String = segments[k..end]
+                        .iter()
+                        .filter_map(|s| s.candidates.candidates().first())
+                        .map(|head| head.text.as_str())
+                        .collect();
+                    lessons.extend(pick_lessons(&r, &picked, &default, &left, &right));
+                }
             } else {
                 lessons.push(Lesson::new(
-                    r,
+                    &r,
                     &selected.text,
                     &left,
                     &right,
                     Evidence::Chosen,
                 ));
             }
+            k = end;
         }
 
         // Not when a segment holds something that must not be learned (a
