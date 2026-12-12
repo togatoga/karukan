@@ -5,6 +5,7 @@
 ```toml
 [conversion]
 live_conversion = true          # ライブ変換を起動時に有効化（Ctrl+Shift+L で実行中も切替。既定ON）
+commit_on_typing_after_space = false  # Spaceで選んだ候補を次の文字入力で確定する
 chunk_chars = 30                # 一度にAI変換する Chunk の最大文字数（[Chunk](chunking.md) 参照）
 chunk_symbols = 1               # Chunk に残せる記号（、。！？など）の数
 chunk_digits = 0                # Chunk に残せる数字の桁数（0 = 数字はAI変換にかけない）
@@ -92,6 +93,12 @@ my-model = "/home/user/models/my-model.gguf"
 入力の最後の `n` は「ん」として変換して表示します。`nihon` と打った時点で「日本」と出ます。続けて打てば、その打鍵で結果が変わります（`nihoni` なら「に」になる）。
 
 入力中の文が長くなっても変換時間が伸びないよう、変換は一定の長さごとの Chunk に区切って実行されます。Chunk の決まり方、表示のちらつきを止める手動区切り、`chunk_*` の調整方法は [Chunk](chunking.md) を参照してください。
+
+## Space で候補を選んだ後の文字入力
+
+既定では、Space で候補を選んだ後に文字を打つと、読みを伸ばして変換をやり直します。`[conversion]` で `commit_on_typing_after_space = true` にすると、Space を1回以上押した後の文字入力で選択中の候補を確定します。たとえば「神谷です」を選んで `.` を打つと、「神谷です」が確定し、「。」から次の入力が始まります。
+
+Space を押していない場合や、候補をソースで絞り込んでいる間は、引き続き読みを伸ばせます。設定変更コマンドは文字入力では実行されません。
 
 ## 記号・半角全角
 

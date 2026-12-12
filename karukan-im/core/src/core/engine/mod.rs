@@ -662,7 +662,8 @@ impl InputMethodEngine {
             InputState::Conversion { .. } => self.process_key_conversion(key),
         };
 
-        if key.keysym == Keysym::SPACE
+        if self.config.commit_on_typing_after_space
+            && key.keysym == Keysym::SPACE
             && result.consumed
             && let InputState::Conversion {
                 commit_on_typing,

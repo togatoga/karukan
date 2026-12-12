@@ -57,6 +57,9 @@ light_model = "jinen-v2-xsmall-q8"
 n_threads = 4
 # 起動時にライブ変換を有効にする（Ctrl+Shift+L で実行中も切替可能）
 live_conversion = true
+# Spaceで候補を選んだ後、次の文字入力で選択中の候補を確定する。
+# false の場合は読みを伸ばして変換をやり直す。
+commit_on_typing_after_space = false
 # ユーザー辞書: ~/.local/share/karukan-im/user_dicts/ に辞書ファイルを配置（Mozc TSV or KRKN binary）
 
 # 変換モデル。model / light_model はここのキーを参照する。値は 2 通り:

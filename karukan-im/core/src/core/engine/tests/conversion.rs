@@ -2,13 +2,20 @@ use super::*;
 
 #[test]
 fn space_then_typing_commits_selection_and_starts_fresh() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        "[conversion]\ncommit_on_typing_after_space = true\n",
+    )
+    .unwrap();
+    let settings = crate::config::Settings::load_from(file.path()).unwrap();
     for (spaces, key, next) in [
         (1, '.', "。"),
         (2, '.', "。"),
         (2, 'k', "か"),
         (1, '2', "2"),
     ] {
-        let mut engine = InputMethodEngine::new();
+        let mut engine = InputMethodEngine::with_config(EngineConfig::from_settings(&settings));
         engine.dicts.user = Some(std::sync::Arc::new(dict_from_json(
             r#"[{"reading":"かみたにです","candidates":[
                 {"surface":"紙谷です","score":2.0},
@@ -34,8 +41,32 @@ fn space_then_typing_commits_selection_and_starts_fresh() {
 }
 
 #[test]
+fn space_then_period_extends_reading_by_default_or_when_disabled() {
+    for config in [
+        "[conversion]\n",
+        "[conversion]\ncommit_on_typing_after_space = false\n",
+    ] {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), config).unwrap();
+        let settings = crate::config::Settings::load_from(file.path()).unwrap();
+        let mut engine = InputMethodEngine::with_config(EngineConfig::from_settings(&settings));
+        for ch in "kamitanidesu".chars() {
+            engine.process_key(&press(ch));
+        }
+        engine.process_key(&press_key(Keysym::SPACE));
+        assert!(matches!(engine.state(), InputState::Conversion { .. }));
+        let result = engine.process_key(&press('.'));
+        assert!(committed(&result).is_none());
+        assert_eq!(engine.input_buf.reading(), "かみたにです。");
+    }
+}
+
+#[test]
 fn test_down_conversion_char_refines_reading() {
-    let mut engine = InputMethodEngine::new();
+    let mut engine = InputMethodEngine::with_config(EngineConfig {
+        commit_on_typing_after_space: true,
+        ..EngineConfig::default()
+    });
 
     // Type "あい" and enter conversion
     engine.process_key(&press('a'));
@@ -131,7 +162,7 @@ fn committed(result: &EngineResult) -> Option<String> {
 
 #[test]
 fn test_bare_digit_during_conversion_refines_instead_of_selecting() {
-    // Digits are plain text input after Down: they extend
+    // By default, digits after Space extend
     // the reading like any printable char, never select a candidate.
     let mut engine = InputMethodEngine::new();
     engine.dicts.user = Some(std::sync::Arc::new(dict_from_json(
@@ -140,7 +171,7 @@ fn test_bare_digit_during_conversion_refines_instead_of_selecting() {
 
     engine.process_key(&press('a'));
     engine.process_key(&press('i'));
-    engine.process_key(&press_key(Keysym::DOWN));
+    engine.process_key(&press_key(Keysym::SPACE));
     assert!(matches!(engine.state(), InputState::Conversion { .. }));
 
     let result = engine.process_key(&press('2'));
