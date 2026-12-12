@@ -662,6 +662,17 @@ impl InputMethodEngine {
             InputState::Conversion { .. } => self.process_key_conversion(key),
         };
 
+        if key.keysym == Keysym::SPACE
+            && result.consumed
+            && let InputState::Conversion {
+                commit_on_typing,
+                filter: None,
+                ..
+            } = &mut self.state
+        {
+            *commit_on_typing = true;
+        }
+
         self.metrics.process_key_ms = start.elapsed().as_millis() as u64;
 
         result

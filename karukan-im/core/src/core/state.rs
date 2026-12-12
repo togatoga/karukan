@@ -28,6 +28,8 @@ pub enum InputState {
         reading: String,
         /// Active Ctrl+R source filter; `None` shows the full list
         filter: Option<CandidateSource>,
+        /// Space selected a candidate in this conversion session.
+        commit_on_typing: bool,
     },
 }
 

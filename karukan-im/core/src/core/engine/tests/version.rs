@@ -67,6 +67,7 @@ fn committing_the_version_records_no_learning() {
         candidates: CandidateList::new(vec![version]),
         reading: "ばーじょん".to_string(),
         filter: None,
+        commit_on_typing: false,
     };
 
     let result = engine.process_key(&press_key(Keysym::RETURN));
