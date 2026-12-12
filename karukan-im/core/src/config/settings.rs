@@ -212,6 +212,8 @@ pub struct ConversionSettings {
     pub n_threads: u32,
     /// Enable live conversion at startup (Ctrl+Shift+L still toggles at runtime)
     pub live_conversion: bool,
+    /// Commit the selected candidate when typing after Space.
+    pub commit_on_typing_after_space: bool,
 }
 
 /// Learning cache settings
@@ -407,6 +409,7 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.conversion.num_candidates, 9);
         assert!(settings.conversion.use_context);
+        assert!(!settings.conversion.commit_on_typing_after_space);
         assert_eq!(settings.conversion.context_chars, 10);
         assert!(settings.learning.enabled);
         assert_eq!(settings.learning.max_entries, 10000);
