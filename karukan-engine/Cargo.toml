@@ -35,7 +35,7 @@ hf-hub = { version = "1.0", features = ["blocking"] }
 unicode-normalization = "0.1"
 
 # HuggingFace tokenizers for external BPE tokenization (bypasses llama.cpp's built-in tokenizer)
-tokenizers = "0.23"
+tokenizers = "1.0"
 
 [dev-dependencies]
 criterion = "0.8"
