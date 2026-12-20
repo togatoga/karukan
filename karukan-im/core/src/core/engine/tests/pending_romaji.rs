@@ -236,3 +236,28 @@ fn test_trailing_n_commits_as_n_kana() {
         "expected ほん: {result:?}"
     );
 }
+
+#[test]
+fn a_chain_table_commits_a_lone_trailing_n_as_what_nn_types() {
+    // The same with a romaji.tsv: its `nn` rule says what a trailing n is.
+    let table = karukan_engine::ChainTable::parse_tsv("ho\tほ\nna\tな\nnn\tん\n");
+    let mut engine = InputMethodEngine::with_config(EngineConfig {
+        romaji_table: Some(std::sync::Arc::new(table)),
+        ..EngineConfig::default()
+    });
+    engine.config.live_conversion = false;
+    send(&mut engine, "hon");
+    // Still a live keystroke: the next key decides.
+    assert_eq!(preedit_text(&engine), "ほn");
+    send(&mut engine, "a");
+    assert_eq!(preedit_text(&engine), "ほな");
+    send(&mut engine, "n");
+    let result = engine.process_key(&press_key(Keysym::RETURN));
+    assert!(
+        result
+            .actions
+            .iter()
+            .any(|a| matches!(a, EngineAction::Commit(t) if t == "ほなん")),
+        "expected ほなん: {result:?}"
+    );
+}

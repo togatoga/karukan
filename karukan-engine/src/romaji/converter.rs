@@ -42,6 +42,19 @@ fn text_as_keys(text: &str) -> Vec<Span> {
     }]
 }
 
+/// A chain table's live tail once the input ends there: what the table
+/// settles it as (the ん of a lone `n`, keyed by the `n` that was typed),
+/// else the tail as written.
+fn chain_tail_spans(chain: &ChainTable, tail: &str) -> Vec<Span> {
+    match chain.settle(tail) {
+        Some(text) => vec![Span {
+            text: text.to_string(),
+            keys: tail.to_string(),
+        }],
+        None => text_as_keys(tail),
+    }
+}
+
 /// Stateless romaji-to-hiragana converter.
 ///
 /// Holds the rule trie and the width rules; each call derives its result
@@ -143,8 +156,8 @@ impl RomajiConverter {
 
     /// [`Self::flush_pending`], split by the rule that wrote each piece.
     pub fn flush_spans(&self, pending: &str) -> Vec<Span> {
-        if self.chain.is_some() {
-            return text_as_keys(pending);
+        if let Some(chain) = &self.chain {
+            return chain_tail_spans(chain, pending);
         }
         let mut state = ConvertState::new(&self.trie);
         state.pending = pending.chars().collect();
@@ -164,9 +177,9 @@ impl RomajiConverter {
 
     /// [`Self::convert_flush`], split by the rule that wrote each piece.
     pub fn convert_flush_spans(&self, raw: &str) -> Vec<Span> {
-        if self.chain.is_some() {
+        if let Some(chain) = &self.chain {
             // Runs reaching here are already evaluated live tails.
-            return text_as_keys(raw);
+            return chain_tail_spans(chain, raw);
         }
         let Converted { pending, spans, .. } = self.convert(raw);
         spans
@@ -566,6 +579,37 @@ mod tests {
         assert_eq!(type_chain(&c, "."), ("。".to_string(), "".to_string()));
         assert!(!c.starts_rule('d'));
         assert_eq!(c.convert_flush("ｄ"), "ｄ");
+    }
+
+    #[test]
+    fn test_chain_table_settles_lone_n() {
+        let tsv = "na\tな\nnn\tん\nnya\tにゃ\nnk\tんk\nka\tか\nho\tほ\n";
+        let c = RomajiConverter::with_chain_table(
+            Arc::new(ChainTable::parse_tsv(tsv)),
+            WidthRules::default(),
+        );
+        // n stays a live keystroke while more could follow
+        assert_eq!(type_chain(&c, "hon"), ("ほ".to_string(), "n".to_string()));
+        assert_eq!(type_chain(&c, "hona"), ("ほな".to_string(), "".to_string()));
+        // Once the input ends there it settles as what nn types
+        assert_eq!(c.convert_flush("n"), "ん");
+        assert_eq!(c.flush_pending("n"), "ん");
+        assert_eq!(
+            c.convert_flush_spans("n"),
+            [Span {
+                text: "ん".to_string(),
+                keys: "n".to_string()
+            }]
+        );
+        // Only a lone n: other tails stay as typed
+        assert_eq!(c.convert_flush("ny"), "ny");
+        assert_eq!(c.convert_flush("k"), "k");
+        // A table without an nn rule leaves n alone
+        let plain = RomajiConverter::with_chain_table(
+            Arc::new(ChainTable::parse_tsv("na\tな\n")),
+            WidthRules::default(),
+        );
+        assert_eq!(plain.convert_flush("n"), "n");
     }
 }
 
