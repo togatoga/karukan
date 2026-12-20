@@ -80,6 +80,17 @@ impl ChainTable {
         (buf, "")
     }
 
+    /// What a live tail settles as once the input ends there, when that
+    /// differs from the tail itself: a lone `n` could only have meant ん,
+    /// so it settles as what `nn` types. `None` for any other tail, and
+    /// for a table without an `nn` rule.
+    pub fn settle(&self, tail: &str) -> Option<&str> {
+        if tail != "n" {
+            return None;
+        }
+        self.rules.get("nn").map(String::as_str)
+    }
+
     /// Outputs of every rule a live tail could still turn into.
     pub fn expansions(&self, pending: &str) -> Vec<String> {
         if pending.is_empty() {
@@ -123,6 +134,17 @@ mod tests {
         assert_eq!(run(&t, "duu"), "きゃあ");
         assert_eq!(run(&t, "v;fd"), "ですか");
         assert_eq!(run(&t, "{"), "『");
+    }
+
+    #[test]
+    fn lone_n_settles_as_nn() {
+        let t = ChainTable::parse_tsv("na\tな\nnn\tん\nka\tか\n");
+        assert_eq!(t.settle("n"), Some("ん"));
+        // Only a lone n: any other tail stays as typed.
+        assert_eq!(t.settle("k"), None);
+        assert_eq!(t.settle(""), None);
+        // Without an nn rule the table does not say what n means.
+        assert_eq!(table().settle("n"), None);
     }
 
     #[test]
