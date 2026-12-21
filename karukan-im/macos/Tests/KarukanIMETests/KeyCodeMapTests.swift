@@ -52,6 +52,23 @@ final class KeyCodeMapTests: XCTestCase {
         XCTAssertEqual(event?.keysym, 0x20)
     }
 
+    func testNumericKeypadPreservesLayoutResolvedPrintableKey() {
+        let keypad = KeyCodeMap.translate(
+            keyCode: 65, characters: ",", charactersIgnoringModifiers: ".", flags: [])
+        XCTAssertEqual(keypad?.keysym, 0x2c)
+        XCTAssertEqual(keypad?.numericKeypad, true)
+
+        let main = KeyCodeMap.translate(
+            keyCode: 47, characters: ".", charactersIgnoringModifiers: ".", flags: [])
+        XCTAssertEqual(main?.keysym, 0x2e)
+        XCTAssertEqual(main?.numericKeypad, false)
+
+        let enter = KeyCodeMap.translate(
+            keyCode: 76, characters: "\r", charactersIgnoringModifiers: "\r", flags: [])
+        XCTAssertEqual(enter?.keysym, 0xff8d)
+        XCTAssertEqual(enter?.numericKeypad, false)
+    }
+
     func testReturnKey() {
         let event = KeyCodeMap.translate(
             keyCode: 36, characters: "\r", charactersIgnoringModifiers: "\r", flags: [])

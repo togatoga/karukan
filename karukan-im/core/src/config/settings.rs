@@ -34,19 +34,19 @@ pub struct Settings {
     /// Date/time phrases and their formats
     pub date: DateConfig,
     /// Keyboard input behavior
+    #[serde(default)]
     pub input: InputSettings,
     /// Conversion models, keyed by the name `model` / `light_model` refer to
     pub models: BTreeMap<String, ModelDef>,
 }
 
 /// Keyboard input behavior settings
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct InputSettings {
-    /// Pass numeric keypad (numpad) keys straight through to the application
-    /// instead of routing them through the IME, like the macOS built-in
-    /// Japanese input. When false (default), numpad keys behave exactly like
-    /// their main-row equivalents.
-    pub numpad_direct_input: bool,
+    /// Leave unset to preserve the frontend's existing keypad behavior.
+    /// True passes digits/operators to the application; false opts into IME input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numpad_direct_input: Option<bool>,
 }
 
 /// One `[models]` entry as written: a string (the path of a local GGUF,
@@ -396,6 +396,25 @@ mod tests {
         assert!(settings.learning.enabled);
         assert_eq!(settings.learning.max_entries, 10000);
         assert_eq!(settings.learning.max_surface_chars, 50);
+    }
+
+    #[test]
+    fn test_numpad_setting_keeps_unset_distinct_from_false() {
+        for input in ["", "[input]\n"] {
+            let settings = parse_with_defaults(input).unwrap();
+            assert_eq!(settings.input.numpad_direct_input, None);
+            let serialized = toml::to_string(&settings).unwrap();
+            assert!(!serialized.contains("numpad_direct_input"));
+        }
+        for enabled in [false, true] {
+            let settings =
+                parse_with_defaults(&format!("[input]\nnumpad_direct_input = {enabled}")).unwrap();
+            assert_eq!(settings.input.numpad_direct_input, Some(enabled));
+            assert_eq!(
+                crate::core::engine::EngineConfig::from_settings(&settings).numpad_direct_input,
+                Some(enabled)
+            );
+        }
     }
 
     #[test]

@@ -116,8 +116,8 @@ pub struct EngineConfig {
     /// The space the Space key inputs
     pub space: SpaceStyle,
     /// Pass numeric keypad keys straight through to the application instead
-    /// of routing them through the IME (`[input] numpad_direct_input`)
-    pub numpad_direct_input: bool,
+    /// of routing them through the IME. `None` preserves the frontend’s behavior.
+    pub numpad_direct_input: Option<bool>,
     /// Date/time phrases and their formats
     pub date: DateConfig,
 }
@@ -176,7 +176,7 @@ impl Default for EngineConfig {
             symbol: SymbolStyle::default(),
             width: WidthRules::default(),
             space: SpaceStyle::default(),
-            numpad_direct_input: false,
+            numpad_direct_input: None,
             date: DateConfig::default(),
         }
     }

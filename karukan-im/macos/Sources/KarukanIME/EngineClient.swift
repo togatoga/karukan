@@ -48,6 +48,7 @@ class EngineClient {
     func processKeySync(_ key: EngineKeyEvent) -> KeyResult? {
         let params: [String: Any] = [
             "keysym": key.keysym,
+            "numeric_keypad": key.numericKeypad,
             "modifiers": key.modifiers.jsonObject,
             "is_release": false,
         ]

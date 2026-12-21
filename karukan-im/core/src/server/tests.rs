@@ -51,6 +51,34 @@ fn actions_of<'a>(resp: &'a Value, ty: &str) -> Vec<&'a Value> {
 }
 
 #[test]
+fn test_macos_numeric_keypad_preserves_printable_keys_unless_direct_input_is_enabled() {
+    for setting in [None, Some(false), Some(true)] {
+        let mut settings = Settings::default();
+        settings.input.numpad_direct_input = setting;
+        settings.conversion.live_conversion = false;
+        let mut server = ImServer::with_settings(settings);
+        let keypad = request(
+            &mut server,
+            json!({"jsonrpc":"2.0","id":1,"method":"process_key","params":{
+                "keysym": u32::from(b'5'), "numeric_keypad": true
+            }}),
+        );
+        assert_eq!(keypad["result"]["consumed"], setting != Some(true));
+        if setting != Some(true) {
+            assert_eq!(
+                actions_of(&keypad, "update_preedit").last().unwrap()["text"],
+                "5"
+            );
+        } else {
+            assert_eq!(
+                press(&mut server, u32::from(b'5'))["result"]["consumed"],
+                true
+            );
+        }
+    }
+}
+
+#[test]
 fn test_parse_error() {
     let mut server = test_server();
     let resp: Value = serde_json::from_str(&server.handle_line("not json").unwrap()).unwrap();

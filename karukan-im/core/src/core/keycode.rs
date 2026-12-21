@@ -127,12 +127,10 @@ impl Keysym {
 
     /// The main-row keysym equivalent of a numeric keypad keysym, if any.
     ///
-    /// Digits and operators map to their ASCII counterparts and keypad Enter
-    /// to Return, so the engine can treat the numpad exactly like the main
-    /// row unless `numpad_direct_input` passes it through untouched.
+    /// Digits and operators map to ASCII. Keypad Enter and navigation keys
+    /// are intentionally not part of the text-input option.
     pub fn keypad_main_row(&self) -> Option<Keysym> {
         match *self {
-            Self::KP_ENTER => Some(Self::RETURN),
             Self::KP_EQUAL => Some(Keysym(b'=' as u32)),
             Self::KP_MULTIPLY => Some(Keysym(b'*' as u32)),
             Self::KP_ADD => Some(Keysym(b'+' as u32)),

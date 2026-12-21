@@ -107,6 +107,9 @@ pub struct ProcessKeyParams {
     pub modifiers: KeyModifiers,
     #[serde(default)]
     pub is_release: bool,
+    /// True if this printable key came from the macOS numeric keypad.
+    #[serde(default)]
+    pub numeric_keypad: bool,
 }
 
 #[derive(Debug, Deserialize)]

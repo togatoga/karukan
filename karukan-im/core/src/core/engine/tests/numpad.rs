@@ -1,19 +1,18 @@
 //! Numeric keypad handling (issue #51): KP_* keysyms either behave like
-//! their main-row equivalents (default) or bypass the IME entirely when
-//! `[input] numpad_direct_input` is on.
+//! the frontend’s pre-option behavior, main-row equivalents, or direct input.
 
 use super::*;
 
-fn engine_with_numpad_direct_input() -> InputMethodEngine {
+fn engine_with_numpad_direct_input(direct: bool) -> InputMethodEngine {
     InputMethodEngine::with_config(EngineConfig {
-        numpad_direct_input: true,
+        numpad_direct_input: Some(direct),
         ..Default::default()
     })
 }
 
 #[test]
-fn test_keypad_digit_behaves_like_main_row_by_default() {
-    let mut engine = InputMethodEngine::new();
+fn test_keypad_digit_behaves_like_main_row_when_opted_in() {
+    let mut engine = engine_with_numpad_direct_input(false);
 
     let result = engine.process_key(&press_key(Keysym(Keysym::KP_0.0 + 5)));
     assert!(result.consumed);
@@ -22,11 +21,11 @@ fn test_keypad_digit_behaves_like_main_row_by_default() {
 }
 
 #[test]
-fn test_keypad_operators_behave_like_main_row_by_default() {
+fn test_keypad_operators_behave_like_main_row_when_opted_in() {
     // KP_Divide must be indistinguishable from the main-row `/`, whatever
     // the configured slash style happens to be.
     let mut main_row = InputMethodEngine::new();
-    let mut keypad = InputMethodEngine::new();
+    let mut keypad = engine_with_numpad_direct_input(false);
 
     let main_result = main_row.process_key(&press('/'));
     let kp_result = keypad.process_key(&press_key(Keysym::KP_DIVIDE));
@@ -40,38 +39,58 @@ fn test_keypad_operators_behave_like_main_row_by_default() {
 }
 
 #[test]
-fn test_keypad_enter_commits_like_return() {
-    let mut engine = InputMethodEngine::new();
+fn test_unset_linux_keypad_digits_and_operators_keep_legacy_behavior() {
+    let settings = crate::config::Settings::default();
+    let mut engine = InputMethodEngine::with_config(EngineConfig::from_settings(&settings));
+    let keypad = [
+        Keysym(Keysym::KP_0.0 + 5),
+        Keysym::KP_DIVIDE,
+        Keysym::KP_DECIMAL,
+    ];
+
+    for key in keypad {
+        assert!(!engine.process_key(&press_key(key)).consumed);
+        assert!(matches!(engine.state(), InputState::Empty));
+    }
 
     engine.process_key(&press('a'));
-    assert_eq!(engine.preedit().unwrap().text(), "あ");
-
-    let result = engine.process_key(&press_key(Keysym::KP_ENTER));
-    assert!(result.consumed);
-    let has_commit = result
-        .actions
-        .iter()
-        .any(|a| matches!(a, EngineAction::Commit(text) if text == "あ"));
-    assert!(has_commit);
-    assert!(matches!(engine.state(), InputState::Empty));
+    for key in keypad {
+        assert!(!engine.process_key(&press_key(key)).consumed);
+        assert_eq!(engine.preedit().unwrap().text(), "あ");
+    }
+    engine.process_key(&press_key(Keysym::SPACE));
+    assert!(matches!(engine.state(), InputState::Conversion { .. }));
+    for key in keypad {
+        assert!(engine.process_key(&press_key(key)).consumed);
+        assert!(matches!(engine.state(), InputState::Conversion { .. }));
+    }
 }
 
 #[test]
-fn test_keypad_enter_acts_as_return_even_with_direct_input() {
-    let mut engine = engine_with_numpad_direct_input();
+fn test_keypad_enter_retains_legacy_behavior_in_both_modes() {
+    for mode in [None, Some(false), Some(true)] {
+        let mut engine = InputMethodEngine::with_config(EngineConfig {
+            numpad_direct_input: mode,
+            ..Default::default()
+        });
+        engine.process_key(&press('a'));
+        assert!(!engine.process_key(&press_key(Keysym::KP_ENTER)).consumed);
+        assert_eq!(engine.preedit().unwrap().text(), "あ");
 
-    engine.process_key(&press('a'));
-    assert_eq!(engine.preedit().unwrap().text(), "あ");
-
-    // Even with numpad_direct_input on, keypad Enter stays the confirm key.
-    let result = engine.process_key(&press_key(Keysym::KP_ENTER));
-    assert!(result.consumed);
-    assert!(matches!(engine.state(), InputState::Empty));
+        let result = engine.process_key(&press_key(Keysym::RETURN));
+        assert!(result.consumed);
+        assert!(
+            result
+                .actions
+                .iter()
+                .any(|action| { matches!(action, EngineAction::Commit(text) if text == "あ") })
+        );
+    }
 }
 
 #[test]
 fn test_keypad_passes_through_with_direct_input() {
-    let mut engine = engine_with_numpad_direct_input();
+    let mut engine = engine_with_numpad_direct_input(true);
 
     let result = engine.process_key(&press_key(Keysym(Keysym::KP_0.0 + 5)));
     assert!(!result.consumed);
@@ -98,7 +117,7 @@ fn test_keypad_passes_through_with_direct_input() {
 
 #[test]
 fn test_keypad_passes_through_mid_composition_with_direct_input() {
-    let mut engine = engine_with_numpad_direct_input();
+    let mut engine = engine_with_numpad_direct_input(true);
 
     engine.process_key(&press('a'));
     assert_eq!(engine.preedit().unwrap().text(), "あ");
@@ -112,7 +131,7 @@ fn test_keypad_passes_through_mid_composition_with_direct_input() {
 
 #[test]
 fn test_main_row_unaffected_by_direct_input() {
-    let mut engine = engine_with_numpad_direct_input();
+    let mut engine = engine_with_numpad_direct_input(true);
 
     // Main-row keys keep going through the IME even with the option on.
     let result = engine.process_key(&press('5'));

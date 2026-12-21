@@ -89,7 +89,9 @@ impl ImServer {
                 let params: ProcessKeyParams = parse_params(params)?;
                 let event =
                     KeyEvent::new(Keysym(params.keysym), params.modifiers, !params.is_release);
-                let result = self.engine.process_key(&event);
+                let result = self
+                    .engine
+                    .process_key_with_keypad_origin(&event, params.numeric_keypad);
                 self.key_result(result)
             }
             "select_candidate" => {
