@@ -14,6 +14,46 @@ Linux向け日本語IME（fcitx5アドオン）。[karukan-im](../core/) エン�
 KARUKAN_VERSION=0.1.0-1.6 cargo build --release -p karukan-fcitx5
 ```
 
+### NixOS
+
+NixOS または Home Manager の `i18n.inputMethod.fcitx5.addons` に Karukan を追加します。
+[パッケージ定義](../../nix/package.nix) は利用中の Nixpkgs の fcitx5 でビルドします。
+Rust 1.92 以上を含む Nixpkgs を使ってください。
+
+Flakes を使う場合は、既存の `flake.nix` に次の入力を追加します。
+
+```nix
+inputs.karukan = {
+  url = "github:togatoga/karukan";
+  flake = false;
+};
+```
+
+`outputs` で `karukan` を受け取り、次のモジュールを `modules` に追加します。
+
+```nix
+({ pkgs, ... }: {
+  i18n.inputMethod = {
+    enable = true;
+    type = "fcitx5";
+    fcitx5.addons = [ (pkgs.callPackage "${karukan}/nix/package.nix" { }) ];
+  };
+})
+```
+
+Flakes を使わない場合は、上の `"${karukan}/nix/package.nix"` をチェックアウト先のパス
+（例: `./karukan/nix/package.nix`）に置き換えてください。既に fcitx5 を使っている場合は、
+既存の `addons` にパッケージを追加するだけです。`FCITX_ADDON_DIRS` の手動設定は不要です。
+
+設定を反映して再ログインし、fcitx5-configtool で「Karukan」を追加します。
+入力メソッド一覧も Nix で管理している場合は、対象のグループに `Name = "karukan";` の項目を追加してください。
+
+リポジトリのルートでパッケージ単体のビルドとインストール結果の検査もできます。
+
+```bash
+nix-build --no-out-link -E 'with import <nixpkgs> {}; callPackage ./nix/package.nix {}'
+```
+
 ### Prerequisites
 
 - [Rust](https://www.rust-lang.org/tools/install)

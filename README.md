@@ -42,6 +42,7 @@ IME本体(コアエンジン + 各プラットフォームのフロントエン�
 ## インストール
 
 - **Linux (fcitx5)**: [karukan-fcitx5 の README](karukan-im/fcitx5/README.md#install) を参照
+- **NixOS / Home Manager**: [Nix でのインストール](karukan-im/fcitx5/README.md#nixos) を参照
 - **macOS**: [karukan-macos の README](karukan-im/macos/README.md) を参照
 
 ## バージョンの確認
